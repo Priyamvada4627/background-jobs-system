@@ -2,7 +2,12 @@ import pytest
 from app.core.config import Settings
 
 
-def test_default_settings():
+def test_default_settings(monkeypatch):
+    monkeypatch.delenv("POSTGRES_PORT", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_SYNC_URL", raising=False)
+    monkeypatch.delenv("REDIS_PORT", raising=False)
+    monkeypatch.delenv("REDIS_URL", raising=False)
     s = Settings(_env_file=None)
     assert s.APP_NAME == "Background Job System"
     assert s.POSTGRES_PORT == 5432

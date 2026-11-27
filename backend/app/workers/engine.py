@@ -406,6 +406,13 @@ class WorkerEngine:
         # 7. Release Redis lease if using Redis queue
         if self.redis_queue is not None:
             await self.redis_queue.release_lease(job.id, self.worker_id)
+            try:
+                from app.core.metrics import REDIS_QUEUE_DEPTH
+                depths = await self.redis_queue.get_all_queue_depths()
+                for priority in ("HIGH", "DEFAULT", "LOW"):
+                    REDIS_QUEUE_DEPTH.labels(priority=priority).set(depths.get(priority, 0))
+            except Exception:
+                pass
 
         return attempt
 

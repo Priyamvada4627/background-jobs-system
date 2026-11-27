@@ -100,6 +100,11 @@ class OutboxPublisher:
             # 3. Commit state change to PostgreSQL
             await db.commit()
             self._current_backoff = self.base_backoff_seconds
+            try:
+                from app.core.metrics import OUTBOX_PUBLISHED_TOTAL
+                OUTBOX_PUBLISHED_TOTAL.inc(published_count)
+            except Exception:
+                pass
             return published_count
 
         except (redis.exceptions.RedisError, ConnectionError, OSError) as err:
@@ -116,7 +121,15 @@ class OutboxPublisher:
         """Runs a single publish cycle, opening its own isolated database session."""
         async with self.session_factory() as session:
             try:
-                return await self.publish_batch(session)
+                published = await self.publish_batch(session)
+                try:
+                    from app.core.metrics import REDIS_QUEUE_DEPTH
+                    depths = await self.redis_queue.get_all_queue_depths()
+                    for priority in ("HIGH", "DEFAULT", "LOW"):
+                        REDIS_QUEUE_DEPTH.labels(priority=priority).set(depths.get(priority, 0))
+                except Exception:
+                    pass
+                return published
             except (redis.exceptions.RedisError, ConnectionError, OSError):
                 return 0
 

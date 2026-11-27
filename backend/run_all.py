@@ -13,6 +13,7 @@ import os
 import sys
 import time
 import signal
+import tempfile
 import subprocess
 from pathlib import Path
 
@@ -97,7 +98,31 @@ def shutdown(*_):
                 pass
 
     log("All processes terminated cleanly.")
+    for _, proc in processes:
+        try:
+            from prometheus_client import multiprocess
+            multiprocess.mark_process_dead(proc.pid)
+        except Exception:
+            pass
     sys.exit(0)
+
+
+def setup_prometheus_multiproc_dir() -> str:
+    """Initializes and cleans the shared directory for prometheus_client multiprocess metrics."""
+    multiproc_dir = os.environ.get("PROMETHEUS_MULTIPROC_DIR")
+    if not multiproc_dir:
+        multiproc_dir = str(Path(tempfile.gettempdir()) / "bg_jobs_prom_multiproc")
+        os.environ["PROMETHEUS_MULTIPROC_DIR"] = multiproc_dir
+
+    path = Path(multiproc_dir)
+    path.mkdir(parents=True, exist_ok=True)
+    for db_file in path.glob("*.db"):
+        try:
+            db_file.unlink()
+        except OSError:
+            pass
+    log(f"Prometheus multiprocess metrics directory initialized: {path}")
+    return str(path)
 
 
 def main():
@@ -107,6 +132,9 @@ def main():
 
     # 1. Run migrations first
     run_migrations()
+
+    # 2. Initialize Prometheus multiprocess directory before spawning child processes
+    setup_prometheus_multiproc_dir()
 
     port = os.environ.get("PORT", "8000")
     python_bin = sys.executable

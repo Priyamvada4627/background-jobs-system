@@ -76,3 +76,8 @@ Thumbs.db
 pgdata/
 redisdata/
 *.log
+
+# Local Study Guides & Notes
+study_guides/
+*_guide.md
+*.local.md

@@ -1,3 +1,4 @@
+import os
 from prometheus_client import (
     Counter,
     Gauge,
@@ -6,6 +7,7 @@ from prometheus_client import (
     CONTENT_TYPE_LATEST,
     CollectorRegistry,
     REGISTRY,
+    multiprocess,
 )
 from fastapi import APIRouter, Response
 
@@ -34,11 +36,13 @@ REDIS_QUEUE_DEPTH = Gauge(
     "redis_queue_depth",
     "Number of jobs currently waiting in Redis priority queue lane",
     ["priority"],
+    multiprocess_mode="mostrecent",
 )
 
 ACTIVE_WORKERS_GAUGE = Gauge(
     "active_workers_total",
     "Number of currently alive worker processes",
+    multiprocess_mode="mostrecent",
 )
 
 OUTBOX_PUBLISHED_TOTAL = Counter(
@@ -61,6 +65,13 @@ router = APIRouter(tags=["Metrics"])
     description="Exposes real-time system, queue, and execution metrics in Prometheus exposition format.",
 )
 async def metrics() -> Response:
-    """Returns Prometheus formatted metrics."""
-    data = generate_latest(REGISTRY)
+    """Returns Prometheus formatted metrics, aggregating across processes when configured."""
+    multiproc_dir = os.environ.get("PROMETHEUS_MULTIPROC_DIR")
+    if multiproc_dir and os.path.isdir(multiproc_dir):
+        registry = CollectorRegistry()
+        multiprocess.MultiProcessCollector(registry)
+        data = generate_latest(registry)
+    else:
+        data = generate_latest(REGISTRY)
+
     return Response(content=data, media_type=CONTENT_TYPE_LATEST)

@@ -59,6 +59,8 @@ class LeaseReaper:
             return 0
 
         reaped_count = 0
+        requeued_count = 0
+        dead_count = 0
         for job in running_jobs:
             # Check lease ownership in Redis
             lease_owner = await self.redis_queue.get_lease_owner(job.id)
@@ -81,6 +83,7 @@ class LeaseReaper:
                 }
                 # Re-enqueue into Redis priority queue
                 await self.redis_queue.enqueue(job.id, priority=job.priority)
+                requeued_count += 1
             else:
                 job.status = JobStatus.DEAD.value
                 job.last_error = f"Lease expired and max retries ({job.max_retries}) exhausted."
@@ -92,6 +95,7 @@ class LeaseReaper:
                     "attempt_number": fencing_token,
                     "reason": "LEASE_EXPIRED_MAX_RETRIES",
                 }
+                dead_count += 1
 
             audit_event = JobEvent(
                 job_id=job.id,
@@ -105,6 +109,14 @@ class LeaseReaper:
 
         if reaped_count > 0:
             await db.commit()
+            try:
+                from app.core.metrics import LEASE_REAPER_REAPED_TOTAL
+                if requeued_count > 0:
+                    LEASE_REAPER_REAPED_TOTAL.labels(action="requeued").inc(requeued_count)
+                if dead_count > 0:
+                    LEASE_REAPER_REAPED_TOTAL.labels(action="marked_dead").inc(dead_count)
+            except Exception:
+                pass
 
         return reaped_count
 
@@ -136,9 +148,16 @@ class LeaseReaper:
 
     async def run_once(self, heartbeat_timeout_seconds: float = 60.0) -> Dict[str, int]:
         """Executes a single reaping cycle for abandoned jobs and dead workers."""
+        from sqlalchemy import func
         async with self.session_factory() as db:
             reaped_jobs = await self.reap_abandoned_jobs(db)
             dead_workers = await self.reap_dead_workers(db, heartbeat_timeout_seconds=heartbeat_timeout_seconds)
+            try:
+                from app.core.metrics import ACTIVE_WORKERS_GAUGE
+                res = await db.execute(select(func.count(Worker.worker_id)).where(Worker.status == "ALIVE"))
+                ACTIVE_WORKERS_GAUGE.set(res.scalar_one() or 0)
+            except Exception:
+                pass
             return {"reaped_jobs": reaped_jobs, "dead_workers": dead_workers}
 
     async def run_loop(
